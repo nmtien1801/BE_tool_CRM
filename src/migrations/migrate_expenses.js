@@ -17,6 +17,7 @@ module.exports = {
       quantity: { type: Sequelize.INTEGER, allowNull: false },
       totalCost: { type: Sequelize.DECIMAL(15, 2), allowNull: false },
       expenseType: { type: Sequelize.STRING, allowNull: false },
+      payableAmount: { type: Sequelize.DECIMAL(15, 2), allowNull: false },
       isPayable: {
         type: Sequelize.BOOLEAN,
         allowNull: false,

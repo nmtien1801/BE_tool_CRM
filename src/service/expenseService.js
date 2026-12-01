@@ -71,6 +71,18 @@ const validateExpense = (data) => {
   }
   if (!EXPENSE_TYPES.includes(data.expenseType))
     errors.push("Thể loại không hợp lệ.");
+  if (
+    !Number.isFinite(data.payableAmount) ||
+    data.payableAmount < 0 ||
+    data.payableAmount > MAX_MONEY
+  ) {
+    errors.push("Công nợ phải trả phải là số không âm và không vượt quá giới hạn.");
+  } else if (
+    Math.abs(data.payableAmount * 100 - Math.round(data.payableAmount * 100)) >
+    0.0001
+  ) {
+    errors.push("Công nợ phải trả tối đa 2 chữ số thập phân.");
+  }
   if (typeof data.isPayable !== "boolean")
     errors.push("Công nợ phải trả phải là giá trị boolean.");
   if (data.paymentDate && !isValidDate(data.paymentDate))
@@ -96,6 +108,7 @@ const normalizeExpense = (data) => ({
   quantity: data.quantity,
   totalCost: Math.round(data.unitCost * data.quantity * 100) / 100,
   expenseType: data.expenseType,
+  payableAmount: data.payableAmount,
   isPayable: data.isPayable,
   paymentDate: data.paymentDate || null,
   paymentMethod: data.paymentMethod,
@@ -115,6 +128,12 @@ export const createExpense = async (data) => {
     ...data,
     unitCost: parseNumber(data.unitCost),
     quantity: parseNumber(data.quantity),
+    payableAmount:
+      data.payableAmount === undefined ||
+      data.payableAmount === null ||
+      data.payableAmount === ""
+        ? 0
+        : parseNumber(data.payableAmount),
     isPayable: data.isPayable === undefined ? false : data.isPayable,
   };
   const errors = validateExpense(normalizedData);
@@ -132,6 +151,12 @@ export const updateExpense = async (id, data) => {
     ...data,
     unitCost: parseNumber(data.unitCost),
     quantity: parseNumber(data.quantity),
+    payableAmount:
+      data.payableAmount === undefined ||
+      data.payableAmount === null ||
+      data.payableAmount === ""
+        ? 0
+        : parseNumber(data.payableAmount),
   };
   const errors = validateExpense(normalizedData);
   if (errors.length) return { EM: errors.join(" "), EC: 1, DT: null };
