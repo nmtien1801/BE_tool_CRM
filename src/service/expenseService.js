@@ -14,15 +14,19 @@ const CATEGORIES = [
   "Khác",
 ];
 const EXPENSE_TYPES = ["Cố định", "Biến đổi", "Phát sinh"];
-const PAYMENT_METHODS = ["Chuyển khoản", "Tiền mặt"];
+const PAYMENT_METHODS = ["Chuyển khoản", "Tiền mặt", "Trả sau"];
 const STATUSES = ["Đang về", "Tồn kho", "Đã bán", "N/A"];
 const MAX_MONEY = 9999999999999.99;
-const MAX_QUANTITY = 999999999.999;
+const MAX_QUANTITY = 999999999;
 
 const isValidDate = (value) => {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return false;
   const parsedDate = new Date(`${value}T00:00:00.000Z`);
-  return !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === value;
+  return (
+    !Number.isNaN(parsedDate.getTime()) &&
+    parsedDate.toISOString().slice(0, 10) === value
+  );
 };
 
 const parseNumber = (value) => {
@@ -33,31 +37,53 @@ const parseNumber = (value) => {
 
 const validateExpense = (data) => {
   const errors = [];
-  if (!ECOSYSTEMS.includes(data.ecosystem)) errors.push("Hệ sinh thái không hợp lệ.");
-  if (typeof data.expenseName !== "string" || !data.expenseName.trim()) errors.push("Tên chi phí là bắt buộc.");
-  if (!CATEGORIES.includes(data.category)) errors.push("Hạng mục không hợp lệ.");
-  if (!Number.isFinite(data.unitCost) || data.unitCost < 0 || data.unitCost > MAX_MONEY) {
+  if (!ECOSYSTEMS.includes(data.ecosystem))
+    errors.push("Hệ sinh thái không hợp lệ.");
+  if (typeof data.expenseName !== "string" || !data.expenseName.trim())
+    errors.push("Tên chi phí là bắt buộc.");
+  if (!CATEGORIES.includes(data.category))
+    errors.push("Hạng mục không hợp lệ.");
+  if (
+    !Number.isFinite(data.unitCost) ||
+    data.unitCost < 0 ||
+    data.unitCost > MAX_MONEY
+  ) {
     errors.push("Chi phí đơn phải là số không âm và không vượt quá giới hạn.");
-  } else if (Math.abs(data.unitCost * 100 - Math.round(data.unitCost * 100)) > 0.0001) {
+  } else if (
+    Math.abs(data.unitCost * 100 - Math.round(data.unitCost * 100)) > 0.0001
+  ) {
     errors.push("Chi phí đơn tối đa 2 chữ số thập phân.");
   }
-  if (!Number.isFinite(data.quantity) || data.quantity <= 0 || data.quantity > MAX_QUANTITY) {
+  if (
+    !Number.isFinite(data.quantity) ||
+    data.quantity <= 0 ||
+    data.quantity > MAX_QUANTITY
+  ) {
     errors.push("Số lượng phải lớn hơn 0 và không vượt quá giới hạn.");
-  } else if (Math.abs(data.quantity * 1000 - Math.round(data.quantity * 1000)) > 0.0001) {
+  } else if (
+    Math.abs(data.quantity * 1000 - Math.round(data.quantity * 1000)) > 0.0001
+  ) {
     errors.push("Số lượng tối đa 3 chữ số thập phân.");
   }
   const totalCost = Math.round(data.unitCost * data.quantity * 100) / 100;
   if (!Number.isFinite(totalCost) || totalCost > MAX_MONEY) {
     errors.push("Chi phí tổng vượt quá giới hạn lưu trữ.");
   }
-  if (!EXPENSE_TYPES.includes(data.expenseType)) errors.push("Thể loại không hợp lệ.");
-  if (typeof data.isPayable !== "boolean") errors.push("Công nợ phải trả phải là giá trị boolean.");
-  if (data.paymentDate && !isValidDate(data.paymentDate)) errors.push("Ngày trả tiền không hợp lệ.");
-  if (!PAYMENT_METHODS.includes(data.paymentMethod)) errors.push("Hình thức thanh toán không hợp lệ.");
+  if (!EXPENSE_TYPES.includes(data.expenseType))
+    errors.push("Thể loại không hợp lệ.");
+  if (typeof data.isPayable !== "boolean")
+    errors.push("Công nợ phải trả phải là giá trị boolean.");
+  if (data.paymentDate && !isValidDate(data.paymentDate))
+    errors.push("Ngày trả tiền không hợp lệ.");
+  if (!PAYMENT_METHODS.includes(data.paymentMethod))
+    errors.push("Hình thức thanh toán không hợp lệ.");
   if (!STATUSES.includes(data.status)) errors.push("Tình trạng không hợp lệ.");
-  if (data.expenseName && String(data.expenseName).trim().length > 200) errors.push("Tên chi phí tối đa 200 ký tự.");
-  if (data.sourceName != null && typeof data.sourceName !== "string") errors.push("Nguồn hàng không hợp lệ.");
-  if (data.sourceName && data.sourceName.length > 200) errors.push("Nguồn hàng tối đa 200 ký tự.");
+  if (data.expenseName && String(data.expenseName).trim().length > 200)
+    errors.push("Tên chi phí tối đa 200 ký tự.");
+  if (data.sourceName != null && typeof data.sourceName !== "string")
+    errors.push("Nguồn hàng không hợp lệ.");
+  if (data.sourceName && data.sourceName.length > 200)
+    errors.push("Nguồn hàng tối đa 200 ký tự.");
   return errors;
 };
 

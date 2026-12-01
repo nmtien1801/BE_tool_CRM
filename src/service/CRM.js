@@ -23,4 +23,5 @@ export const LABELS = [
   "Đã mua hàng",
   "Đã quay lại",
   "Đã giới thiệu bạn bè",
+  "Từ chối",
 ];
