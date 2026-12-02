@@ -15,6 +15,7 @@ module.exports = {
         onDelete: "CASCADE",
       },
       date: { type: Sequelize.DATEONLY },
+      exchangeDate: { type: Sequelize.DATEONLY },
       products: { type: Sequelize.TEXT },
       invoiceLink: { type: Sequelize.STRING },
       careMethods: { type: Sequelize.JSONB }, // Lưu mảng dạng ["Zalo OA", "Email"]

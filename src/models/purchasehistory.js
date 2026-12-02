@@ -14,6 +14,7 @@ module.exports = (sequelize) => {
       id: { type: DataTypes.STRING, primaryKey: true },
       customerId: DataTypes.INTEGER,
       date: DataTypes.DATEONLY,
+      exchangeDate: DataTypes.DATEONLY,
       products: DataTypes.TEXT,
       invoiceLink: DataTypes.STRING,
       careMethods: DataTypes.JSONB,

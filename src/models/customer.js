@@ -13,6 +13,7 @@ module.exports = (sequelize) => {
     {
       fullName: DataTypes.STRING, // Tạo cột fullName
       birthday: DataTypes.DATEONLY,
+      MstCccd: DataTypes.STRING,
       address: DataTypes.STRING,
       phone: DataTypes.STRING,
       email: DataTypes.STRING,
