@@ -1,4 +1,8 @@
 import db from "../models/index"; // Giả định dùng Sequelize ORM
+import {
+  getCustomerPurchaseCounts,
+  refreshCustomerPurchaseCount,
+} from "../service/purchaseCountService";
 
 const getAllCustomers = async (req, res) => {
   try {
@@ -103,7 +107,12 @@ const getAllCustomers = async (req, res) => {
     )
       .toString()
       .trim();
-    const label = (req.query.label || "").trim();
+    const labels = (
+      Array.isArray(req.query.label) ? req.query.label : [req.query.label || ""]
+    )
+      .flatMap((value) => String(value).split(","))
+      .map((value) => value.trim())
+      .filter(Boolean);
     const ecosystem = (req.query.ecosystem || "").trim();
     const ecosystemsParam = (req.query.ecosystems || "").trim();
     const transactionDateFrom = (req.query.transactionDateFrom || "").trim();
@@ -116,8 +125,8 @@ const getAllCustomers = async (req, res) => {
     // Xây dựng điều kiện lọc dữ liệu
     const whereConditions = [];
 
-    if (label) {
-      whereConditions.push({ label });
+    if (labels.length > 0) {
+      whereConditions.push({ label: { [db.Sequelize.Op.in]: labels } });
     }
     if (transactionDateFrom || transactionDateTo) {
       const dateCondition = {};
@@ -244,7 +253,14 @@ const getAllCustomers = async (req, res) => {
         limit: pageSize,
         offset,
         order: [
-          [db.Sequelize.literal('"PurchaseHistory"."date" DESC NULLS LAST')],
+          [
+            db.Sequelize.literal(`
+              GREATEST(
+                COALESCE("PurchaseHistory"."date", '-infinity'::timestamp),
+                COALESCE("PurchaseHistory"."exchangeDate", '-infinity'::timestamp)
+              ) DESC
+            `),
+          ],
           ["id", "DESC"],
         ],
       });
@@ -253,6 +269,12 @@ const getAllCustomers = async (req, res) => {
         const customer = transaction.customer;
         delete transaction.customer;
         return { ...customer, purchaseHistory: transaction };
+      });
+      const purchaseCounts = await getCustomerPurchaseCounts(
+        items.map((customer) => customer.id),
+      );
+      items.forEach((customer) => {
+        customer.purchaseCount = purchaseCounts[String(customer.id)] || 0;
       });
       const totalPages = Math.ceil(count / pageSize) || 1;
 
@@ -270,7 +292,12 @@ const getAllCustomers = async (req, res) => {
         ? `"${phTable.schema}"."${phTable.tableName}"`
         : `"${phTable}"`;
     const latestTransactionSubquery = `(
-      SELECT MAX(ph."date")
+      SELECT MAX(
+        GREATEST(
+          COALESCE(ph."date", '-infinity'::timestamp),
+          COALESCE(ph."exchangeDate", '-infinity'::timestamp)
+        )
+      )
       FROM ${phTableName} AS ph
       WHERE ph."customerId" = "Customer"."id"
     )`;
@@ -284,6 +311,13 @@ const getAllCustomers = async (req, res) => {
         ["id", "DESC"],
       ],
     });
+    const purchaseCounts = await getCustomerPurchaseCounts(
+      rows.map((customer) => customer.id),
+    );
+    const items = rows.map((customer) => ({
+      ...customer.toJSON(),
+      purchaseCount: purchaseCounts[String(customer.id)] || 0,
+    }));
 
     const totalPages = Math.ceil(count / pageSize) || 1;
 
@@ -292,7 +326,7 @@ const getAllCustomers = async (req, res) => {
       EM: "Tải danh sách khách hàng phân trang thành công!",
       EC: 0,
       DT: {
-        items: rows, // Mảng danh sách chứa các object khách hàng
+        items, // Mảng danh sách chứa các object khách hàng
         total: count, // Tổng số dòng bản ghi gốc thỏa mãn bộ lọc
         totalPages: totalPages, // Tổng số lượng trang
       },
@@ -378,9 +412,15 @@ const getCustomerById = async (req, res) => {
         });
       }
     }
-    return res
-      .status(200)
-      .json({ EM: "Lấy chi tiết khách hàng thành công!", EC: 0, DT: customer });
+    const purchaseCounts = await getCustomerPurchaseCounts([customer.id]);
+    return res.status(200).json({
+      EM: "Lấy chi tiết khách hàng thành công!",
+      EC: 0,
+      DT: {
+        ...customer.toJSON(),
+        purchaseCount: purchaseCounts[String(customer.id)] || 0,
+      },
+    });
   } catch (error) {
     return res.status(500).json({ EM: "Lỗi hệ thống", EC: -1, DT: null });
   }
@@ -388,7 +428,8 @@ const getCustomerById = async (req, res) => {
 
 const createCustomer = async (req, res) => {
   try {
-    const newCustomer = await db.Customer.create(req.body);
+    const customerData = { ...req.body, purchaseCount: 0 };
+    const newCustomer = await db.Customer.create(customerData);
     return res.status(200).json({
       EM: "Tạo mới tài khoản khách hàng thành công!",
       EC: 0,
@@ -403,7 +444,10 @@ const createCustomer = async (req, res) => {
 
 const updateCustomer = async (req, res) => {
   try {
-    await db.Customer.update(req.body, { where: { id: req.params.id } });
+    const customerData = { ...req.body };
+    delete customerData.purchaseCount;
+    await db.Customer.update(customerData, { where: { id: req.params.id } });
+    await refreshCustomerPurchaseCount(req.params.id);
     return res.status(200).json({
       EM: "Cập nhật thông tin khách hàng hành chính thành công!",
       EC: 0,

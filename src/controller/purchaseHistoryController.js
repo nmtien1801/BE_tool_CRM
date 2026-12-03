@@ -1,5 +1,6 @@
 import db from "../models/index";
 import crypto from "crypto";
+import { refreshCustomerPurchaseCount } from "../service/purchaseCountService";
 
 const normalizeBoolean = (value, defaultValue = false) => {
   if (value === undefined || value === null) return defaultValue;
@@ -100,9 +101,16 @@ const createPurchaseHistory = async (req, res) => {
     // 🛡️ TỰ SINH CHUỖI ID DẠNG UUID
     const customId = crypto.randomUUID();
 
-    let validDate = date;
-    if (!date || date === "Invalid date" || isNaN(Date.parse(date))) {
-      validDate = new Date();
+    let validDate = null;
+    if (date !== undefined && date !== null && String(date).trim() !== "") {
+      if (date === "Invalid date" || isNaN(Date.parse(date))) {
+        return res.status(400).json({
+          EM: "Ngày mua hàng không hợp lệ.",
+          EC: -1,
+          DT: null,
+        });
+      }
+      validDate = date;
     }
 
     // 🛠️ ĐÃ SỬA: Chuyển đổi ID/Username từ Frontend thành Họ và tên thật trước khi lưu
@@ -123,11 +131,7 @@ const createPurchaseHistory = async (req, res) => {
       ads: normalizeBoolean(ads),
     });
 
-    // Cập nhật lại tổng số lần mua hàng của khách hàng sau khi thêm đơn mới
-    const purchaseCount = await db.PurchaseHistory.count({
-      where: { customerId },
-    });
-    await db.Customer.update({ purchaseCount }, { where: { id: customerId } });
+    await refreshCustomerPurchaseCount(customerId);
 
     return res
       .status(200)
@@ -165,6 +169,19 @@ const updatePurchaseHistory = async (req, res) => {
       updateData.receivableDebt = normalizedReceivableDebt;
     }
 
+    if (Object.prototype.hasOwnProperty.call(updateData, "date")) {
+      const date = updateData.date;
+      if (date === null || String(date).trim() === "") {
+        updateData.date = null;
+      } else if (date === "Invalid date" || isNaN(Date.parse(date))) {
+        return res.status(400).json({
+          EM: "Ngày mua hàng không hợp lệ.",
+          EC: -1,
+          DT: null,
+        });
+      }
+    }
+
     // Chuẩn bị object chứa các trường cần update công khai
     const payloadUpdate = { ...updateData };
 
@@ -194,13 +211,7 @@ const updatePurchaseHistory = async (req, res) => {
 
     const history = await db.PurchaseHistory.findByPk(historyId);
     if (history) {
-      const purchaseCount = await db.PurchaseHistory.count({
-        where: { customerId: history.customerId },
-      });
-      await db.Customer.update(
-        { purchaseCount },
-        { where: { id: history.customerId } },
-      );
+      await refreshCustomerPurchaseCount(history.customerId);
     }
 
     return res.status(200).json({
@@ -234,13 +245,7 @@ const deletePurchaseHistory = async (req, res) => {
       where: { id: historyId },
     });
 
-    const purchaseCount = await db.PurchaseHistory.count({
-      where: { customerId: history.customerId },
-    });
-    await db.Customer.update(
-      { purchaseCount },
-      { where: { id: history.customerId } },
-    );
+    await refreshCustomerPurchaseCount(history.customerId);
 
     return res.status(200).json({
       EM: "Xóa bản ghi đơn mua hàng thành công!",

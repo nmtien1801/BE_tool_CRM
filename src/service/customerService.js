@@ -2,6 +2,9 @@ import db from "../models"; // Đảm bảo đường dẫn import tới thư m�
 
 const { Customer, PurchaseHistory, sequelize } = db;
 
+const countHistoriesWithPurchaseDate = (histories) =>
+  histories.filter((history) => Boolean(history.date)).length;
+
 // READ Single Customer (Hàm bổ trợ nội bộ)
 export const getCustomerById = async (id) => {
   try {
@@ -32,7 +35,7 @@ export const createCustomer = async (data) => {
       await PurchaseHistory.bulkCreate(histories, { transaction });
 
       await customer.update(
-        { purchaseCount: histories.length },
+        { purchaseCount: countHistoriesWithPurchaseDate(histories) },
         { transaction },
       );
     }
@@ -108,7 +111,7 @@ export const updateCustomer = async (id, data) => {
       await PurchaseHistory.bulkCreate(histories, { transaction });
 
       await customer.update(
-        { purchaseCount: histories.length },
+        { purchaseCount: countHistoriesWithPurchaseDate(histories) },
         { transaction },
       );
     }
@@ -146,7 +149,9 @@ export const deletePurchaseHistory = async (customerId, historyId) => {
       include: [{ model: PurchaseHistory, as: "purchaseHistories" }],
     });
 
-    await customer.update({ purchaseCount: customer.purchaseHistories.length });
+    await customer.update({
+      purchaseCount: countHistoriesWithPurchaseDate(customer.purchaseHistories),
+    });
 
     return {
       EM: "Purchase history deleted successfully",

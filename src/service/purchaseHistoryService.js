@@ -91,7 +91,10 @@ const createPurchaseHistory = async (customerId, data) => {
     });
 
     const purchaseCount = await PurchaseHistory.count({
-      where: { customerId },
+      where: {
+        customerId,
+        date: { [db.Sequelize.Op.not]: null },
+      },
       transaction,
     });
 
@@ -126,7 +129,7 @@ const updatePurchaseHistory = async (historyId, data) => {
 
     const updatedData = {
       ...data,
-      date: data.date ? normalizeDate(data.date) : history.date,
+      date: data.date === undefined ? history.date : normalizeDate(data.date),
       products: data.products ?? history.products,
       invoiceLink: data.invoiceLink ?? history.invoiceLink,
       category: data.category ?? history.category,
@@ -165,6 +168,17 @@ const updatePurchaseHistory = async (historyId, data) => {
     };
 
     await history.update(updatedData, { transaction });
+    const purchaseCount = await PurchaseHistory.count({
+      where: {
+        customerId: history.customerId,
+        date: { [db.Sequelize.Op.not]: null },
+      },
+      transaction,
+    });
+    await Customer.update(
+      { purchaseCount },
+      { where: { id: history.customerId }, transaction },
+    );
     await transaction.commit();
 
     return {
@@ -196,7 +210,10 @@ const deletePurchaseHistory = async (historyId) => {
     await history.destroy({ transaction });
 
     const purchaseCount = await PurchaseHistory.count({
-      where: { customerId },
+      where: {
+        customerId,
+        date: { [db.Sequelize.Op.not]: null },
+      },
       transaction,
     });
 

@@ -85,6 +85,8 @@ const validateExpense = (data) => {
   }
   if (typeof data.isPayable !== "boolean")
     errors.push("Công nợ phải trả phải là giá trị boolean.");
+  if (data.purchaseDate && !isValidDate(data.purchaseDate))
+    errors.push("Ngày nhập hàng không hợp lệ.");
   if (data.paymentDate && !isValidDate(data.paymentDate))
     errors.push("Ngày trả tiền không hợp lệ.");
   if (!PAYMENT_METHODS.includes(data.paymentMethod))
@@ -110,6 +112,7 @@ const normalizeExpense = (data) => ({
   expenseType: data.expenseType,
   payableAmount: data.payableAmount,
   isPayable: data.isPayable,
+  purchaseDate: data.purchaseDate || null,
   paymentDate: data.paymentDate || null,
   paymentMethod: data.paymentMethod,
   status: data.status,

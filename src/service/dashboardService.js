@@ -186,28 +186,53 @@ const groupSumsByCustomer = (rows, valueKey) =>
     return result;
   }, {});
 
-export const getMarketingDashboard = async ({ from, to, label, ads }, user) => {
-  const invalidRange = validateDateRange(from, to);
-  if (invalidRange) return invalidRange;
-  if (label && !LABELS.includes(label)) {
-    return { EM: "Trạng thái khách hàng không hợp lệ.", EC: 1, DT: null };
+
+export const getMarketingDashboard = async (
+  { from, to, label, ads },
+  user
+) => {
+  // 1. Kiểm tra khoảng ngày
+  const hasFrom = Boolean(from);
+  const hasTo = Boolean(to);
+
+  if (
+    (hasFrom && !isValidDate(from)) ||
+    (hasTo && !isValidDate(to)) ||
+    (hasFrom && hasTo && from > to)
+  ) {
+    return { EM: "Khoảng ngày không hợp lệ.", EC: 1, DT: null };
+  }
+
+  const labels = [
+    ...new Set(
+      (Array.isArray(label) ? label : String(label || "").split(","))
+        .map((value) => String(value).trim())
+        .filter(Boolean),
+    ),
+  ];
+
+  if (labels.some((value) => !LABELS.includes(value))) {
+    return {
+      EM: "Trạng thái khách hàng không hợp lệ.",
+      EC: 1,
+      DT: null,
+    };
   }
 
   const onlyAds =
     ads === true ||
-    String(ads || "")
-      .trim()
-      .toLowerCase() === "true";
+    String(ads || "").trim().toLowerCase() === "true";
 
   const ecosystems = allowedEcosystemsFor(user);
+
   if (!ecosystems.length) {
     return {
       EM: "Bạn chưa được phân công hệ sinh thái.",
       EC: 0,
       DT: {
-        from,
-        to,
-        label: label || "",
+        from: from || "",
+        to: to || "",
+        label: labels.join(","),
         ads: onlyAds,
         customerCount: 0,
         periodValue: 0,
@@ -217,55 +242,118 @@ export const getMarketingDashboard = async ({ from, to, label, ads }, user) => {
     };
   }
 
+  // 2. Lấy danh sách khách hàng
   const customers = await db.Customer.findAll({
     where: {
       ecosystem: { [Op.in]: ecosystems },
-      ...(label ? { label } : {}),
+      ...(labels.length ? { label: { [Op.in]: labels } } : {}),
     },
-    attributes: ["id", "fullName", "phone", "email", "ecosystem", "label"],
+    attributes: [
+      "id",
+      "fullName",
+      "phone",
+      "email",
+      "ecosystem",
+      "label",
+    ],
     order: [["updatedAt", "DESC"]],
     raw: true,
   });
 
+  // 3. Gộp khách hàng trùng thông tin
   const groupedCustomers = new Map();
+
   for (const customer of customers) {
     const key = customerKey(customer);
-    if (!groupedCustomers.has(key))
-      groupedCustomers.set(key, { ...customer, customerIds: [] });
+
+    if (!groupedCustomers.has(key)) {
+      groupedCustomers.set(key, {
+        ...customer,
+        customerIds: [],
+      });
+    }
+
     groupedCustomers.get(key).customerIds.push(customer.id);
   }
 
   const customerIds = customers.map((customer) => customer.id);
+
   const adsFilter = onlyAds ? { ads: true } : {};
+
+  // 4. Xây dựng điều kiện lọc ngày
+  const dateFilter = {};
+
+  if (hasFrom && hasTo) {
+    dateFilter[Op.between] = [from, to];
+  } else if (hasFrom) {
+    dateFilter[Op.gte] = from;
+  } else if (hasTo) {
+    dateFilter[Op.lte] = to;
+  }
 
   let periodSums = {};
   let lifetimeSums = {};
+
+  // 5. Thống kê giao dịch
   if (customerIds.length) {
     const [periodRows, lifetimeRows] = await Promise.all([
+      // Giao dịch trong khoảng thời gian được chọn
+      // Nếu không chọn ngày thì lấy tất cả giao dịch có date
       db.PurchaseHistory.findAll({
         where: {
           customerId: { [Op.in]: customerIds },
-          date: { [Op.between]: [from, to] },
+
+          // Chỉ sử dụng date, không sử dụng exchangeDate
+          date: {
+            [Op.not]: null,
+            ...dateFilter,
+          },
+
           ...adsFilter,
         },
         attributes: [
           "customerId",
-          [db.Sequelize.fn("SUM", db.Sequelize.col("price")), "periodValue"],
-          [db.Sequelize.fn("COUNT", db.Sequelize.col("id")), "purchaseCount"],
+          [
+            db.Sequelize.fn(
+              "SUM",
+              db.Sequelize.col("price")
+            ),
+            "periodValue",
+          ],
+          [
+            db.Sequelize.fn(
+              "COUNT",
+              db.Sequelize.col("id")
+            ),
+            "purchaseCount",
+          ],
         ],
         group: ["customerId"],
         raw: true,
       }),
+
+      // Tổng giao dịch từ trước đến nay
       db.PurchaseHistory.findAll({
         where: {
           customerId: { [Op.in]: customerIds },
-          ...adsFilter,
+          date: {
+            [Op.not]: null,
+          },
         },
         attributes: [
           "customerId",
-          [db.Sequelize.fn("SUM", db.Sequelize.col("price")), "lifetimeValue"],
           [
-            db.Sequelize.fn("COUNT", db.Sequelize.col("id")),
+            db.Sequelize.fn(
+              "SUM",
+              db.Sequelize.col("price")
+            ),
+            "lifetimeValue",
+          ],
+          [
+            db.Sequelize.fn(
+              "COUNT",
+              db.Sequelize.col("id")
+            ),
             "lifetimePurchaseCount",
           ],
         ],
@@ -273,36 +361,84 @@ export const getMarketingDashboard = async ({ from, to, label, ads }, user) => {
         raw: true,
       }),
     ]);
-    periodSums = groupSumsByCustomer(periodRows, "periodValue");
-    lifetimeSums = groupSumsByCustomer(lifetimeRows, "lifetimeValue");
+
+    // 6. Gom dữ liệu theo khách hàng
+    periodSums = groupSumsByCustomer(
+      periodRows,
+      "periodValue"
+    );
+
+    lifetimeSums = groupSumsByCustomer(
+      lifetimeRows,
+      "lifetimeValue"
+    );
+
+    // Gán số lần mua trong kỳ
+    for (const row of periodRows) {
+      const key = String(row.customerId);
+
+      if (!periodSums[key]) {
+        periodSums[key] = {
+          sum: 0,
+          count: 0,
+        };
+      }
+
+      periodSums[key].count = amount(
+        row.purchaseCount
+      );
+    }
+
+    // Gán tổng số lần mua
     for (const row of lifetimeRows) {
-      lifetimeSums[String(row.customerId)].count = amount(
-        row.lifetimePurchaseCount,
+      const key = String(row.customerId);
+
+      if (!lifetimeSums[key]) {
+        lifetimeSums[key] = {
+          sum: 0,
+          count: 0,
+        };
+      }
+
+      lifetimeSums[key].count = amount(
+        row.lifetimePurchaseCount
       );
     }
   }
 
+  // 7. Tạo báo cáo từng khách hàng
   const customerReports = [];
+
   for (const customer of groupedCustomers.values()) {
     const periodValue = customer.customerIds.reduce(
-      (total, id) => total + (periodSums[String(id)]?.sum || 0),
-      0,
-    );
-    const lifetimeValue = customer.customerIds.reduce(
-      (total, id) => total + (lifetimeSums[String(id)]?.sum || 0),
-      0,
-    );
-    const purchaseCount = customer.customerIds.reduce(
-      (total, id) => total + (periodSums[String(id)]?.count || 0),
-      0,
-    );
-    const lifetimePurchaseCount = customer.customerIds.reduce(
-      (total, id) => total + (lifetimeSums[String(id)]?.count || 0),
-      0,
+      (total, id) =>
+        total + (periodSums[String(id)]?.sum || 0),
+      0
     );
 
-    // Khi bật lọc Ads, bỏ qua các khách hàng không có giao dịch Ads nào
-    if (onlyAds && lifetimePurchaseCount === 0) continue;
+    const lifetimeValue = customer.customerIds.reduce(
+      (total, id) =>
+        total + (lifetimeSums[String(id)]?.sum || 0),
+      0
+    );
+
+    const purchaseCount = customer.customerIds.reduce(
+      (total, id) =>
+        total + (periodSums[String(id)]?.count || 0),
+      0
+    );
+
+    const lifetimePurchaseCount =
+      customer.customerIds.reduce(
+        (total, id) =>
+          total + (lifetimeSums[String(id)]?.count || 0),
+        0
+      );
+
+    // Khi bật lọc Ads, bỏ qua khách hàng không có giao dịch Ads
+    if (onlyAds && purchaseCount === 0) {
+      continue;
+    }
 
     customerReports.push({
       id: customer.id,
@@ -311,34 +447,48 @@ export const getMarketingDashboard = async ({ from, to, label, ads }, user) => {
       email: customer.email,
       ecosystem: customer.ecosystem,
       label: customer.label,
+
       periodValue,
       lifetimeValue,
+
       purchaseCount,
       lifetimePurchaseCount,
     });
   }
 
+  // 8. Tính tổng doanh thu
   const totals = customerReports.reduce(
     (result, customer) => ({
-      periodValue: result.periodValue + customer.periodValue,
-      lifetimeValue: result.lifetimeValue + customer.lifetimeValue,
+      periodValue:
+        result.periodValue + customer.periodValue,
+
+      lifetimeValue:
+        result.lifetimeValue + customer.lifetimeValue,
     }),
-    { periodValue: 0, lifetimeValue: 0 },
+    {
+      periodValue: 0,
+      lifetimeValue: 0,
+    }
   );
 
+  // 9. Trả kết quả
   return {
     EM: "Lấy báo cáo marketing thành công.",
     EC: 0,
     DT: {
-      from,
-      to,
-      label: label || "",
+      from: from || "",
+      to: to || "",
+      label: labels.join(","),
       ads: onlyAds,
+
       customerCount: customerReports.length,
+
       ...totals,
+
       customers: customerReports,
     },
   };
 };
+
 
 export default { getBusinessDashboard, getMarketingDashboard };
