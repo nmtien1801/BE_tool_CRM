@@ -40,13 +40,43 @@ const emptyEcosystemTotals = () => ({
   managementCost: 0,
 });
 
-export const getBusinessDashboard = async ({ from, to }) => {
-  const invalidRange = validateDateRange(from, to);
-  if (invalidRange) return invalidRange;
+export const getBusinessDashboard = async ({ from, to } = {}) => {
+  // 1. Kiểm tra khoảng ngày (giống getMarketingDashboard)
+  const hasFrom = Boolean(from);
+  const hasTo = Boolean(to);
 
+  if (
+    (hasFrom && !isValidDate(from)) ||
+    (hasTo && !isValidDate(to)) ||
+    (hasFrom && hasTo && from > to)
+  ) {
+    return {
+      EM: "Khoảng ngày không hợp lệ.",
+      EC: 1,
+      DT: null,
+    };
+  }
+
+  // 2. Xây dựng điều kiện lọc ngày
+  const dateFilter = {};
+
+  if (hasFrom && hasTo) {
+    dateFilter[Op.between] = [from, to];
+  } else if (hasFrom) {
+    dateFilter[Op.gte] = from;
+  } else if (hasTo) {
+    dateFilter[Op.lte] = to;
+  }
+
+  // 3. Lấy doanh thu và chi phí
   const [revenueRows, expenseRows] = await Promise.all([
     db.PurchaseHistory.findAll({
-      where: { date: { [Op.between]: [from, to] } },
+      where: {
+        date: {
+          [Op.not]: null,
+          ...dateFilter,
+        },
+      },
       attributes: ["price", "promotions"],
       include: [
         {
@@ -54,19 +84,28 @@ export const getBusinessDashboard = async ({ from, to }) => {
           as: "customer",
           attributes: ["ecosystem"],
           required: true,
-          where: { ecosystem: { [Op.in]: ECOSYSTEMS } },
+          where: {
+            ecosystem: { [Op.in]: ECOSYSTEMS },
+          },
         },
       ],
       raw: true,
       nest: true,
     }),
+
     db.Expense.findAll({
-      where: { paymentDate: { [Op.between]: [from, to] } },
+      where: {
+        paymentDate: {
+          [Op.not]: null,
+          ...dateFilter,
+        },
+      },
       attributes: ["ecosystem", "category", "totalCost"],
       raw: true,
     }),
   ]);
 
+  // 4. Khởi tạo dữ liệu theo hệ sinh thái
   const byEcosystem = Object.fromEntries(
     ECOSYSTEMS.map((ecosystem) => [
       ecosystem,
@@ -79,79 +118,103 @@ export const getBusinessDashboard = async ({ from, to }) => {
     ]),
   );
 
+  // 5. Tính doanh thu
   for (const row of revenueRows) {
     const ecosystem = row.customer?.ecosystem;
+
     if (byEcosystem[ecosystem]) {
       byEcosystem[ecosystem].revenue += amount(row.price);
       byEcosystem[ecosystem].totalDiscount += promotionAmount(row.promotions);
     }
   }
 
+  // 6. Tính chi phí
   for (const row of expenseRows) {
     const metrics = byEcosystem[row.ecosystem];
+
     if (
       !metrics ||
       !Object.prototype.hasOwnProperty.call(metrics.categories, row.category)
-    )
+    ) {
       continue;
+    }
+
     const cost = amount(row.totalCost);
+
     metrics.categories[row.category] += cost;
     metrics.totalCost += cost;
   }
 
+  // 7. Tính các chỉ số từng hệ sinh thái
   for (const [ecosystem, metrics] of Object.entries(byEcosystem)) {
     metrics.grossCost =
       ecosystem === "CMIC_STUDIO"
         ? metrics.categories["Sản phẩm"]
         : metrics.categories["Nhân sự"] + metrics.categories["Sản phẩm"];
+
     metrics.operatingCost =
       metrics.categories["Nhân sự"] +
       metrics.categories.Marketing +
       metrics.categories["Vận chuyển"] +
       metrics.categories["Hoàn tiền"];
+
     metrics.managementCost =
       metrics.categories["Kế toán"] +
       metrics.categories["Văn phòng"] +
       metrics.categories["Tài nguyên"] +
       metrics.categories["Khác"];
+
     metrics.unclassifiedCost = metrics.categories["Đầu tư"];
+
     metrics.grossProfit = metrics.revenue - metrics.grossCost;
+
     metrics.grossMargin = metrics.revenue
       ? (metrics.grossProfit / metrics.revenue) * 100
       : 0;
   }
 
+  // 8. Tổng hợp toàn bộ hệ sinh thái
   const overall = {
     revenue: 0,
     totalDiscount: 0,
     totalCost: 0,
     profitBeforeTax: 0,
   };
+
   const categories = Object.fromEntries(
     COST_CATEGORIES.map((category) => [
       category,
-      { total: 0, CMIC_STUDIO: 0, CMIC_MEDIA: 0 },
+      {
+        total: 0,
+        CMIC_STUDIO: 0,
+        CMIC_MEDIA: 0,
+      },
     ]),
   );
 
   for (const ecosystem of ECOSYSTEMS) {
     const metrics = byEcosystem[ecosystem];
+
     overall.revenue += metrics.revenue;
     overall.totalDiscount += metrics.totalDiscount;
     overall.totalCost += metrics.totalCost;
+
     for (const category of COST_CATEGORIES) {
       categories[category][ecosystem] = metrics.categories[category];
+
       categories[category].total += metrics.categories[category];
     }
   }
+
   overall.profitBeforeTax = overall.revenue - overall.totalCost;
 
+  // 9. Trả kết quả
   return {
     EM: "Lấy báo cáo kinh doanh thành công.",
     EC: 0,
     DT: {
-      from,
-      to,
+      from: from || "",
+      to: to || "",
       overall,
       ecosystems: byEcosystem,
       categories: COST_CATEGORIES.map((category) => ({
@@ -186,11 +249,7 @@ const groupSumsByCustomer = (rows, valueKey) =>
     return result;
   }, {});
 
-
-export const getMarketingDashboard = async (
-  { from, to, label, ads },
-  user
-) => {
+export const getMarketingDashboard = async ({ from, to, label, ads }, user) => {
   // 1. Kiểm tra khoảng ngày
   const hasFrom = Boolean(from);
   const hasTo = Boolean(to);
@@ -221,7 +280,9 @@ export const getMarketingDashboard = async (
 
   const onlyAds =
     ads === true ||
-    String(ads || "").trim().toLowerCase() === "true";
+    String(ads || "")
+      .trim()
+      .toLowerCase() === "true";
 
   const ecosystems = allowedEcosystemsFor(user);
 
@@ -248,14 +309,7 @@ export const getMarketingDashboard = async (
       ecosystem: { [Op.in]: ecosystems },
       ...(labels.length ? { label: { [Op.in]: labels } } : {}),
     },
-    attributes: [
-      "id",
-      "fullName",
-      "phone",
-      "email",
-      "ecosystem",
-      "label",
-    ],
+    attributes: ["id", "fullName", "phone", "email", "ecosystem", "label"],
     order: [["updatedAt", "DESC"]],
     raw: true,
   });
@@ -313,20 +367,8 @@ export const getMarketingDashboard = async (
         },
         attributes: [
           "customerId",
-          [
-            db.Sequelize.fn(
-              "SUM",
-              db.Sequelize.col("price")
-            ),
-            "periodValue",
-          ],
-          [
-            db.Sequelize.fn(
-              "COUNT",
-              db.Sequelize.col("id")
-            ),
-            "purchaseCount",
-          ],
+          [db.Sequelize.fn("SUM", db.Sequelize.col("price")), "periodValue"],
+          [db.Sequelize.fn("COUNT", db.Sequelize.col("id")), "purchaseCount"],
         ],
         group: ["customerId"],
         raw: true,
@@ -342,18 +384,9 @@ export const getMarketingDashboard = async (
         },
         attributes: [
           "customerId",
+          [db.Sequelize.fn("SUM", db.Sequelize.col("price")), "lifetimeValue"],
           [
-            db.Sequelize.fn(
-              "SUM",
-              db.Sequelize.col("price")
-            ),
-            "lifetimeValue",
-          ],
-          [
-            db.Sequelize.fn(
-              "COUNT",
-              db.Sequelize.col("id")
-            ),
+            db.Sequelize.fn("COUNT", db.Sequelize.col("id")),
             "lifetimePurchaseCount",
           ],
         ],
@@ -363,15 +396,9 @@ export const getMarketingDashboard = async (
     ]);
 
     // 6. Gom dữ liệu theo khách hàng
-    periodSums = groupSumsByCustomer(
-      periodRows,
-      "periodValue"
-    );
+    periodSums = groupSumsByCustomer(periodRows, "periodValue");
 
-    lifetimeSums = groupSumsByCustomer(
-      lifetimeRows,
-      "lifetimeValue"
-    );
+    lifetimeSums = groupSumsByCustomer(lifetimeRows, "lifetimeValue");
 
     // Gán số lần mua trong kỳ
     for (const row of periodRows) {
@@ -384,9 +411,7 @@ export const getMarketingDashboard = async (
         };
       }
 
-      periodSums[key].count = amount(
-        row.purchaseCount
-      );
+      periodSums[key].count = amount(row.purchaseCount);
     }
 
     // Gán tổng số lần mua
@@ -400,9 +425,7 @@ export const getMarketingDashboard = async (
         };
       }
 
-      lifetimeSums[key].count = amount(
-        row.lifetimePurchaseCount
-      );
+      lifetimeSums[key].count = amount(row.lifetimePurchaseCount);
     }
   }
 
@@ -411,29 +434,24 @@ export const getMarketingDashboard = async (
 
   for (const customer of groupedCustomers.values()) {
     const periodValue = customer.customerIds.reduce(
-      (total, id) =>
-        total + (periodSums[String(id)]?.sum || 0),
-      0
+      (total, id) => total + (periodSums[String(id)]?.sum || 0),
+      0,
     );
 
     const lifetimeValue = customer.customerIds.reduce(
-      (total, id) =>
-        total + (lifetimeSums[String(id)]?.sum || 0),
-      0
+      (total, id) => total + (lifetimeSums[String(id)]?.sum || 0),
+      0,
     );
 
     const purchaseCount = customer.customerIds.reduce(
-      (total, id) =>
-        total + (periodSums[String(id)]?.count || 0),
-      0
+      (total, id) => total + (periodSums[String(id)]?.count || 0),
+      0,
     );
 
-    const lifetimePurchaseCount =
-      customer.customerIds.reduce(
-        (total, id) =>
-          total + (lifetimeSums[String(id)]?.count || 0),
-        0
-      );
+    const lifetimePurchaseCount = customer.customerIds.reduce(
+      (total, id) => total + (lifetimeSums[String(id)]?.count || 0),
+      0,
+    );
 
     // Khi bật lọc Ads, bỏ qua khách hàng không có giao dịch Ads
     if (onlyAds && purchaseCount === 0) {
@@ -459,16 +477,14 @@ export const getMarketingDashboard = async (
   // 8. Tính tổng doanh thu
   const totals = customerReports.reduce(
     (result, customer) => ({
-      periodValue:
-        result.periodValue + customer.periodValue,
+      periodValue: result.periodValue + customer.periodValue,
 
-      lifetimeValue:
-        result.lifetimeValue + customer.lifetimeValue,
+      lifetimeValue: result.lifetimeValue + customer.lifetimeValue,
     }),
     {
       periodValue: 0,
       lifetimeValue: 0,
-    }
+    },
   );
 
   // 9. Trả kết quả
@@ -489,6 +505,5 @@ export const getMarketingDashboard = async (
     },
   };
 };
-
 
 export default { getBusinessDashboard, getMarketingDashboard };
