@@ -10,6 +10,7 @@ import PurchaseHistoryApi from "./router/purchaseHistoryApi";
 import ecosystemApi from "./router/ecosystemApi";
 import expenseApi from "./router/expenseApi.js";
 import dashboardApi from "./router/dashboardApi.js";
+import debtApi from "./router/debtApi.js";
 
 const app = express();
 
@@ -29,6 +30,7 @@ PurchaseHistoryApi(app);
 customerApi(app);
 ecosystemApi(app);
 expenseApi(app);
+debtApi(app);
 dashboardApi(app);
 
 // ==========================================

@@ -119,7 +119,18 @@ const normalizeExpense = (data) => ({
 });
 
 export const getExpenses = async () => {
-  const expenses = await db.Expense.findAll({ order: [["createdAt", "DESC"]] });
+  const expenses = await db.Expense.findAll({
+    include: [
+      {
+        model: db.Debt,
+        as: "payablePayments",
+        attributes: ["id", "type", "date", "amount"],
+        where: { type: "tra" },
+        required: false,
+      },
+    ],
+    order: [["createdAt", "DESC"]],
+  });
   return { EM: "Lấy danh sách chi phí thành công.", EC: 0, DT: expenses };
 };
 

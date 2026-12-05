@@ -47,6 +47,15 @@ const getPurchaseHistoryByCustomerId = async (req, res) => {
     // Lấy danh sách lịch sử mua hàng (Lúc này consultant và careStaff đã là tên thật sẵn trong DB)
     const histories = await db.PurchaseHistory.findAll({
       where: { customerId: customerId },
+      include: [
+        {
+          model: db.Debt,
+          as: "debtPayments",
+          attributes: ["id", "type", "date", "amount"],
+          where: { type: "thu" },
+          required: false,
+        },
+      ],
       order: [["date", "DESC"]],
     });
 

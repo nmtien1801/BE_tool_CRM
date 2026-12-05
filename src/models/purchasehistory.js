@@ -7,6 +7,11 @@ module.exports = (sequelize) => {
         foreignKey: "customerId",
         as: "customer",
       });
+      PurchaseHistory.hasMany(models.Debt, {
+        foreignKey: "purchaseHistoryId",
+        as: "debtPayments",
+        onDelete: "CASCADE",
+      });
     }
   }
   PurchaseHistory.init(

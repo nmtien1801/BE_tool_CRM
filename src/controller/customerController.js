@@ -242,12 +242,20 @@ const getAllCustomers = async (req, res) => {
 
       const { count, rows } = await db.PurchaseHistory.findAndCountAll({
         where: historyWhere,
+        distinct: true,
         include: [
           {
             model: db.Customer,
             as: "customer",
             where: whereClause,
             required: true,
+          },
+          {
+            model: db.Debt,
+            as: "debtPayments",
+            attributes: ["id", "type", "date", "amount"],
+            where: { type: "thu" },
+            required: false,
           },
         ],
         limit: pageSize,

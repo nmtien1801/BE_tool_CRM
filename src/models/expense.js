@@ -2,7 +2,15 @@
 const { Model } = require("sequelize");
 
 module.exports = (sequelize, DataTypes) => {
-  class Expense extends Model {}
+  class Expense extends Model {
+    static associate(models) {
+      Expense.hasMany(models.Debt, {
+        foreignKey: "expenseId",
+        as: "payablePayments",
+        onDelete: "CASCADE",
+      });
+    }
+  }
 
   Expense.init(
     {
