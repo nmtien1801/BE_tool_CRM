@@ -1,6 +1,7 @@
 import db from "../models/index.js";
 import { Op } from "sequelize";
 import { ECOSYSTEMS, COST_CATEGORIES, LABELS } from "./CRM.js";
+import { getDebtSummary } from "./debtService.js";
 
 const isValidDate = (value) => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
@@ -69,7 +70,7 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
   }
 
   // 3. Lấy doanh thu và chi phí
-  const [revenueRows, expenseRows] = await Promise.all([
+  const [revenueRows, expenseRows, debtSummary] = await Promise.all([
     db.PurchaseHistory.findAll({
       where: {
         date: {
@@ -103,7 +104,10 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
       attributes: ["ecosystem", "category", "totalCost"],
       raw: true,
     }),
+    getDebtSummary({ from, to }),
   ]);
+
+  if (debtSummary.EC !== 0) return debtSummary;
 
   // 4. Khởi tạo dữ liệu theo hệ sinh thái
   const byEcosystem = Object.fromEntries(
@@ -179,6 +183,7 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
     totalDiscount: 0,
     totalCost: 0,
     profitBeforeTax: 0,
+    ...debtSummary.DT,
   };
 
   const categories = Object.fromEntries(

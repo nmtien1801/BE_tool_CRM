@@ -1,4 +1,5 @@
 import db from "../models/index.js";
+import { Op } from "sequelize";
 
 const DEBT_TYPES = ["thu", "tra"];
 const MAX_AMOUNT = 9999999999999.99;
@@ -26,6 +27,32 @@ const errorResult = (message, code = 1) => ({
   EC: code,
   DT: null,
 });
+
+const getDateFilter = (from, to) => {
+  const hasFrom = Boolean(from);
+  const hasTo = Boolean(to);
+
+  if (
+    (hasFrom && !isValidDate(from)) ||
+    (hasTo && !isValidDate(to)) ||
+    (hasFrom && hasTo && from > to)
+  ) {
+    return { error: "Khoảng ngày không hợp lệ." };
+  }
+
+  const dateFilter = {};
+  if (hasFrom && hasTo) {
+    dateFilter[Op.between] = [from, to];
+  } else if (hasFrom) {
+    dateFilter[Op.gte] = from;
+  } else if (hasTo) {
+    dateFilter[Op.lte] = to;
+  }
+
+  return {
+    where: hasFrom || hasTo ? { date: dateFilter } : {},
+  };
+};
 
 const validateReference = (data) => {
   const purchaseHistoryId =
@@ -91,8 +118,10 @@ const rollbackAndReturn = async (transaction, result) => {
 };
 
 export const getDebts = async (filters = {}) => {
-  const { type, purchaseHistoryId, expenseId } = filters;
-  const where = {};
+  const { type, purchaseHistoryId, expenseId, from, to } = filters;
+  const dateCondition = getDateFilter(from, to);
+  if (dateCondition.error) return errorResult(dateCondition.error);
+  const where = { ...dateCondition.where };
 
   if (type) {
     if (!DEBT_TYPES.includes(type)) {
@@ -128,6 +157,79 @@ export const getDebts = async (filters = {}) => {
   });
 
   return { EM: "Lấy danh sách công nợ thành công.", EC: 0, DT: debts };
+};
+
+export const getDebtSummary = async ({ from, to } = {}) => {
+  const dateCondition = getDateFilter(from, to);
+  if (dateCondition.error) return errorResult(dateCondition.error);
+
+  const debts = await db.Debt.findAll({
+    where: dateCondition.where,
+    attributes: ["type", "date", "amount"],
+    include: [
+      {
+        model: db.PurchaseHistory,
+        as: "purchaseHistory",
+        attributes: ["date"],
+        required: false,
+      },
+      {
+        model: db.Expense,
+        as: "expense",
+        attributes: ["purchaseDate"],
+        required: false,
+      },
+    ],
+    raw: true,
+    nest: true,
+  });
+
+  const summary = {
+    totalDebtCollected: 0,
+    totalDebtPaid: 0,
+    averageCollectionDays: 0,
+    averagePaymentDays: 0,
+  };
+  const days = {
+    thu: { total: 0, count: 0 },
+    tra: { total: 0, count: 0 },
+  };
+
+  for (const debt of debts) {
+    const debtAmount = parseAmount(debt.amount);
+    if (!Number.isFinite(debtAmount)) continue;
+    if (debt.type === "thu") {
+      summary.totalDebtCollected += debtAmount;
+    } else if (debt.type === "tra") {
+      summary.totalDebtPaid += debtAmount;
+    } else {
+      continue;
+    }
+
+    const startDate =
+      debt.type === "thu"
+        ? debt.purchaseHistory?.date
+        : debt.expense?.purchaseDate;
+    if (!startDate || !debt.date) continue;
+
+    const elapsedDays =
+      (Date.parse(`${debt.date}T00:00:00.000Z`) -
+        Date.parse(`${startDate}T00:00:00.000Z`)) /
+      86400000;
+    if (!Number.isFinite(elapsedDays) || elapsedDays < 0) continue;
+
+    days[debt.type].total += elapsedDays;
+    days[debt.type].count += 1;
+  }
+
+  summary.averageCollectionDays = days.thu.count
+    ? days.thu.total / days.thu.count
+    : 0;
+  summary.averagePaymentDays = days.tra.count
+    ? days.tra.total / days.tra.count
+    : 0;
+
+  return { EM: "Tổng hợp công nợ thành công.", EC: 0, DT: summary };
 };
 
 export const createDebt = async (data) => {
@@ -322,4 +424,10 @@ export const deleteDebt = async (id) => {
   }
 };
 
-export default { getDebts, createDebt, updateDebt, deleteDebt };
+export default {
+  getDebts,
+  getDebtSummary,
+  createDebt,
+  updateDebt,
+  deleteDebt,
+};
