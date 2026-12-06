@@ -35,6 +35,11 @@ module.exports = (sequelize) => {
         allowNull: false,
         defaultValue: 0,
       },
+      receivableDays: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        defaultValue: 0,
+      },
       rentalDays: { type: DataTypes.INTEGER, defaultValue: 0 },
       paymentMethod: DataTypes.STRING,
       customerSource: DataTypes.STRING,

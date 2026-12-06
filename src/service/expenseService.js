@@ -18,6 +18,7 @@ const PAYMENT_METHODS = ["Chuyển khoản", "Tiền mặt", "Trả sau"];
 const STATUSES = ["Đang về", "Tồn kho", "Đã bán", "N/A"];
 const MAX_MONEY = 9999999999999.99;
 const MAX_QUANTITY = 999999999;
+const MAX_DAYS = 2147483647;
 
 const isValidDate = (value) => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
@@ -85,6 +86,12 @@ const validateExpense = (data) => {
   }
   if (typeof data.isPayable !== "boolean")
     errors.push("Công nợ phải trả phải là giá trị boolean.");
+  if (
+    !Number.isSafeInteger(data.payableDays) ||
+    data.payableDays < 0 ||
+    data.payableDays > MAX_DAYS
+  )
+    errors.push("Số ngày phải trả phải là số nguyên không âm.");
   if (data.purchaseDate && !isValidDate(data.purchaseDate))
     errors.push("Ngày nhập hàng không hợp lệ.");
   if (data.paymentDate && !isValidDate(data.paymentDate))
@@ -112,6 +119,7 @@ const normalizeExpense = (data) => ({
   expenseType: data.expenseType,
   payableAmount: data.payableAmount,
   isPayable: data.isPayable,
+  payableDays: data.payableDays,
   purchaseDate: data.purchaseDate || null,
   paymentDate: data.paymentDate || null,
   paymentMethod: data.paymentMethod,
@@ -148,6 +156,12 @@ export const createExpense = async (data) => {
       data.payableAmount === ""
         ? 0
         : parseNumber(data.payableAmount),
+    payableDays:
+      data.payableDays === undefined ||
+      data.payableDays === null ||
+      data.payableDays === ""
+        ? 0
+        : parseNumber(data.payableDays),
     isPayable: data.isPayable === undefined ? false : data.isPayable,
   };
   const errors = validateExpense(normalizedData);
@@ -171,6 +185,12 @@ export const updateExpense = async (id, data) => {
       data.payableAmount === ""
         ? 0
         : parseNumber(data.payableAmount),
+    payableDays:
+      data.payableDays === undefined ||
+      data.payableDays === null ||
+      data.payableDays === ""
+        ? 0
+        : parseNumber(data.payableDays),
   };
   const errors = validateExpense(normalizedData);
   if (errors.length) return { EM: errors.join(" "), EC: 1, DT: null };

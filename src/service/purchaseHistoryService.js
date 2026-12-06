@@ -1,5 +1,6 @@
 const db = require("../models");
 const { Customer, PurchaseHistory, sequelize } = db;
+const MAX_DAYS = 2147483647;
 
 const normalizeBoolean = (value, defaultValue = false) => {
   if (value === undefined || value === null) return defaultValue;
@@ -7,6 +8,14 @@ const normalizeBoolean = (value, defaultValue = false) => {
     return ["true", "1", "yes", "on"].includes(value.toLowerCase());
   }
   return Boolean(value);
+};
+
+const normalizeDays = (value, defaultValue = 0) => {
+  if (value === undefined || value === null || value === "") return defaultValue;
+  const days = Number(value);
+  return Number.isSafeInteger(days) && days >= 0 && days <= MAX_DAYS
+    ? days
+    : null;
 };
 
 const normalizeDate = (date) => {
@@ -41,6 +50,15 @@ const getPurchaseHistoriesByCustomer = async (customerId) => {
 
 // CREATE Purchase History
 const createPurchaseHistory = async (customerId, data) => {
+  const receivableDays = normalizeDays(data.receivableDays);
+  if (receivableDays === null) {
+    return {
+      EM: "Số ngày phải thu phải là số nguyên không âm",
+      EC: 1,
+      DT: "",
+    };
+  }
+
   const transaction = await sequelize.transaction();
   try {
     const customer = await Customer.findByPk(customerId, { transaction });
@@ -67,6 +85,7 @@ const createPurchaseHistory = async (customerId, data) => {
         data.price !== undefined && data.price !== null
           ? Number(data.price) || 0
           : 0,
+      receivableDays,
       rentalDays:
         data.rentalDays !== undefined && data.rentalDays !== null
           ? Number(data.rentalDays) || 0
@@ -115,6 +134,18 @@ const createPurchaseHistory = async (customerId, data) => {
 
 // UPDATE Purchase History
 const updatePurchaseHistory = async (historyId, data) => {
+  const receivableDays =
+    data.receivableDays === undefined
+      ? undefined
+      : normalizeDays(data.receivableDays);
+  if (receivableDays === null) {
+    return {
+      EM: "Số ngày phải thu phải là số nguyên không âm",
+      EC: 1,
+      DT: "",
+    };
+  }
+
   const transaction = await sequelize.transaction();
   try {
     const history = await PurchaseHistory.findByPk(historyId, { transaction });
@@ -139,6 +170,7 @@ const updatePurchaseHistory = async (historyId, data) => {
         data.price !== undefined && data.price !== null
           ? Number(data.price) || 0
           : history.price,
+      receivableDays: receivableDays ?? history.receivableDays ?? 0,
       rentalDays:
         data.rentalDays !== undefined && data.rentalDays !== null
           ? Number(data.rentalDays) || 0

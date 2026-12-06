@@ -23,6 +23,11 @@ module.exports = {
         allowNull: false,
         defaultValue: false,
       },
+      payableDays: {
+        type: Sequelize.INTEGER,
+        allowNull: false,
+        defaultValue: 0,
+      },
       purchaseDate: { type: Sequelize.DATEONLY, allowNull: true },
       paymentDate: { type: Sequelize.DATEONLY, allowNull: true },
       paymentMethod: { type: Sequelize.STRING, allowNull: false },

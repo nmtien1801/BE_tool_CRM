@@ -27,6 +27,11 @@ module.exports = {
       quote: { type: Sequelize.STRING },
       price: { type: Sequelize.FLOAT },
       rentalDays: { type: Sequelize.INTEGER, defaultValue: 0 },
+      receivableDays: {
+        type: Sequelize.INTEGER,
+        allowNull: false,
+        defaultValue: 0,
+      },
       paymentMethod: { type: Sequelize.STRING },
       customerSource: { type: Sequelize.STRING },
       referralCustomerId: { type: Sequelize.INTEGER, allowNull: true },
