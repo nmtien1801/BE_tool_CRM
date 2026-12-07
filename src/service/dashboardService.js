@@ -39,6 +39,8 @@ const emptyEcosystemTotals = () => ({
   grossMargin: 0,
   operatingCost: 0,
   managementCost: 0,
+  totalReceivableDebt: 0,
+  totalPayableDebt: 0,
 });
 
 export const getBusinessDashboard = async ({ from, to } = {}) => {
@@ -70,7 +72,7 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
   }
 
   // 3. Lấy doanh thu và chi phí
-  const [revenueRows, expenseRows, debtSummary] = await Promise.all([
+  const [revenueRows, expenseRows, payableDebtRows, debtSummary] = await Promise.all([
     db.PurchaseHistory.findAll({
       where: {
         date: {
@@ -78,7 +80,7 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
           ...dateFilter,
         },
       },
-      attributes: ["price", "promotions"],
+      attributes: ["price", "promotions", "receivableDebt"],
       include: [
         {
           model: db.Customer,
@@ -102,6 +104,16 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
         },
       },
       attributes: ["ecosystem", "category", "totalCost"],
+      raw: true,
+    }),
+    db.Expense.findAll({
+      where: {
+        purchaseDate: {
+          [Op.not]: null,
+          ...dateFilter,
+        },
+      },
+      attributes: ["ecosystem", "payableAmount"],
       raw: true,
     }),
     getDebtSummary({ from, to }),
@@ -129,6 +141,7 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
     if (byEcosystem[ecosystem]) {
       byEcosystem[ecosystem].revenue += amount(row.price);
       byEcosystem[ecosystem].totalDiscount += promotionAmount(row.promotions);
+      byEcosystem[ecosystem].totalReceivableDebt += amount(row.receivableDebt);
     }
   }
 
@@ -147,6 +160,14 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
 
     metrics.categories[row.category] += cost;
     metrics.totalCost += cost;
+  }
+
+  // 6.1 Tính công nợ còn phải trả theo khoản chi
+  for (const row of payableDebtRows) {
+    const metrics = byEcosystem[row.ecosystem];
+    if (metrics) {
+      metrics.totalPayableDebt += amount(row.payableAmount);
+    }
   }
 
   // 7. Tính các chỉ số từng hệ sinh thái
@@ -183,6 +204,8 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
     totalDiscount: 0,
     totalCost: 0,
     profitBeforeTax: 0,
+    totalReceivableDebt: 0,
+    totalPayableDebt: 0,
     ...debtSummary.DT,
   };
 
@@ -203,6 +226,8 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
     overall.revenue += metrics.revenue;
     overall.totalDiscount += metrics.totalDiscount;
     overall.totalCost += metrics.totalCost;
+    overall.totalReceivableDebt += metrics.totalReceivableDebt;
+    overall.totalPayableDebt += metrics.totalPayableDebt;
 
     for (const category of COST_CATEGORIES) {
       categories[category][ecosystem] = metrics.categories[category];
