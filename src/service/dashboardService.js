@@ -279,7 +279,10 @@ const groupSumsByCustomer = (rows, valueKey) =>
     return result;
   }, {});
 
-export const getMarketingDashboard = async ({ from, to, label, ads }, user) => {
+export const getMarketingDashboard = async (
+  { from, to, ecosystem, label, ads },
+  user,
+) => {
   // 1. Kiểm tra khoảng ngày
   const hasFrom = Boolean(from);
   const hasTo = Boolean(to);
@@ -314,9 +317,23 @@ export const getMarketingDashboard = async ({ from, to, label, ads }, user) => {
       .trim()
       .toLowerCase() === "true";
 
-  const ecosystems = allowedEcosystemsFor(user);
+  const hasEcosystemFilter =
+    ecosystem !== undefined && ecosystem !== null && ecosystem !== "";
 
-  if (!ecosystems.length) {
+  if (
+    hasEcosystemFilter &&
+    (typeof ecosystem !== "string" || !ECOSYSTEMS.includes(ecosystem))
+  ) {
+    return {
+      EM: "Hệ sinh thái không hợp lệ.",
+      EC: 1,
+      DT: null,
+    };
+  }
+
+  const allowedEcosystems = allowedEcosystemsFor(user);
+
+  if (!allowedEcosystems.length) {
     return {
       EM: "Bạn chưa được phân công hệ sinh thái.",
       EC: 0,
@@ -332,6 +349,16 @@ export const getMarketingDashboard = async ({ from, to, label, ads }, user) => {
       },
     };
   }
+
+  if (hasEcosystemFilter && !allowedEcosystems.includes(ecosystem)) {
+    return {
+      EM: "Bạn không có quyền truy cập hệ sinh thái này.",
+      EC: 1,
+      DT: null,
+    };
+  }
+
+  const ecosystems = hasEcosystemFilter ? [ecosystem] : allowedEcosystems;
 
   // 2. Lấy danh sách khách hàng
   const customers = await db.Customer.findAll({
