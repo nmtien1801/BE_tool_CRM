@@ -175,7 +175,7 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
     }
   }
 
-  // 7. Tính các chỉ số từng hệ sinh thái (không tính managementCost riêng từng ecosystem)
+  // 7. Tính các chỉ số từng hệ sinh thái
   for (const [ecosystem, metrics] of Object.entries(byEcosystem)) {
     metrics.grossCost =
       ecosystem === "CMIC_STUDIO"
@@ -238,11 +238,17 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
     }
   }
 
-  // Tính managementCost chung cho toàn bộ hệ sinh thái
-  overall.managementCost = MANAGEMENT_COST_CATEGORIES.reduce(
-    (sum, category) => sum + amount(categories[category]?.total),
-    0,
-  );
+  // Tính managementCost chung toàn bộ hệ sinh thái (gồm CMIC_STUDIO, CMIC_MEDIA, CHUNG)
+  overall.managementCost = BUSINESS_ECOSYSTEMS.reduce((sum, ecosystem) => {
+    const ecoCategories = byEcosystem[ecosystem]?.categories || {};
+    return (
+      sum +
+      MANAGEMENT_COST_CATEGORIES.reduce(
+        (ecoSum, category) => ecoSum + amount(ecoCategories[category]),
+        0,
+      )
+    );
+  }, 0);
 
   overall.profitBeforeTax = overall.revenue - overall.totalCost;
 
