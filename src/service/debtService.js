@@ -1,5 +1,6 @@
 import db from "../models/index.js";
 import { Op } from "sequelize";
+import { syncExpenseCostFromPayablePayments } from "./expenseService.js";
 
 const DEBT_TYPES = ["thu", "tra"];
 const MAX_AMOUNT = 9999999999999.99;
@@ -290,6 +291,9 @@ export const createDebt = async (data) => {
       remainingCents - amountCents,
       transaction,
     );
+    if (data.type === "tra") {
+      await syncExpenseCostFromPayablePayments(source, transaction);
+    }
     await transaction.commit();
 
     return { EM: "Ghi nhận công nợ thành công.", EC: 0, DT: debt };
@@ -380,6 +384,9 @@ export const updateDebt = async (id, data) => {
         transaction,
       );
     }
+    if (debt.type === "tra") {
+      await syncExpenseCostFromPayablePayments(source, transaction);
+    }
     await transaction.commit();
 
     return { EM: "Cập nhật công nợ thành công.", EC: 0, DT: debt };
@@ -415,6 +422,9 @@ export const deleteDebt = async (id) => {
       getRemainingCents(source, debt.type) + toCents(debt.amount);
     await saveRemainingCents(source, debt.type, restoredCents, transaction);
     await debt.destroy({ transaction });
+    if (debt.type === "tra") {
+      await syncExpenseCostFromPayablePayments(source, transaction);
+    }
     await transaction.commit();
 
     return { EM: "Xóa công nợ thành công.", EC: 0, DT: null };

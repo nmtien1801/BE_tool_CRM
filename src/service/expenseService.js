@@ -1,6 +1,6 @@
 import db from "../models/index.js";
 
-const ECOSYSTEMS = ["CMIC_STUDIO", "CMIC_MEDIA"];
+const ECOSYSTEMS = ["CMIC_STUDIO", "CMIC_MEDIA", "CHUNG"];
 const CATEGORIES = [
   "Nhân sự",
   "Sản phẩm",
@@ -36,7 +36,7 @@ const parseNumber = (value) => {
   return Number.NaN;
 };
 
-const validateExpense = (data) => {
+const validateExpense = (data, hasPayablePayments = false) => {
   const errors = [];
   if (!ECOSYSTEMS.includes(data.ecosystem))
     errors.push("Hệ sinh thái không hợp lệ.");
@@ -66,7 +66,11 @@ const validateExpense = (data) => {
   ) {
     errors.push("Số lượng tối đa 3 chữ số thập phân.");
   }
-  const totalCost = Math.round(data.unitCost * data.quantity * 100) / 100;
+  const hasPayableDebt =
+    data.isPayable || data.payableAmount > 0 || hasPayablePayments;
+  const totalCost = hasPayableDebt
+    ? 0
+    : Math.round(data.unitCost * data.quantity * 100) / 100;
   if (!Number.isFinite(totalCost) || totalCost > MAX_MONEY) {
     errors.push("Chi phí tổng vượt quá giới hạn lưu trữ.");
   }
@@ -108,23 +112,83 @@ const validateExpense = (data) => {
   return errors;
 };
 
-const normalizeExpense = (data) => ({
-  ecosystem: data.ecosystem,
-  expenseName: String(data.expenseName || "").trim(),
-  category: data.category,
-  sourceName: data.sourceName ? String(data.sourceName).trim() : null,
-  unitCost: data.unitCost,
-  quantity: data.quantity,
-  totalCost: Math.round(data.unitCost * data.quantity * 100) / 100,
-  expenseType: data.expenseType,
-  payableAmount: data.payableAmount,
-  isPayable: data.isPayable,
-  payableDays: data.payableDays,
-  purchaseDate: data.purchaseDate || null,
-  paymentDate: data.paymentDate || null,
-  paymentMethod: data.paymentMethod,
-  status: data.status,
-});
+const normalizeExpense = (data, paidAmount) => {
+  const hasPaidAmount = paidAmount !== undefined;
+  const totalCost = hasPaidAmount
+    ? Math.round(paidAmount * 100) / 100
+    : Math.round(data.unitCost * data.quantity * 100) / 100;
+
+  return {
+    ecosystem: data.ecosystem,
+    expenseName: String(data.expenseName || "").trim(),
+    category: data.category,
+    sourceName: data.sourceName ? String(data.sourceName).trim() : null,
+    unitCost: hasPaidAmount
+      ? data.quantity > 0
+        ? Math.round((totalCost / data.quantity) * 100) / 100
+        : 0
+      : data.unitCost,
+    quantity: data.quantity,
+    totalCost,
+    expenseType: data.expenseType,
+    payableAmount: data.payableAmount,
+    isPayable: data.isPayable,
+    payableDays: data.payableDays,
+    purchaseDate: data.purchaseDate || null,
+    paymentDate: data.paymentDate || null,
+    paymentMethod: data.paymentMethod,
+    status: data.status,
+  };
+};
+
+const getPayablePayments = (expenseId, transaction) =>
+  db.Debt.findAll({
+    where: { expenseId, type: "tra" },
+    attributes: ["amount"],
+    raw: true,
+    ...(transaction ? { transaction } : {}),
+  });
+
+const calculateCostFromPayments = (quantity, payments) => {
+  const paidCents = payments.reduce((total, payment) => {
+    const amount = Number(payment.amount);
+    return total + (Number.isFinite(amount) ? Math.round(amount * 100) : 0);
+  }, 0);
+  const totalCost = paidCents / 100;
+
+  return {
+    totalCost,
+    unitCost:
+      quantity > 0 ? Math.round((totalCost / quantity) * 100) / 100 : 0,
+  };
+};
+
+export const syncExpenseCostFromPayablePayments = async (
+  expense,
+  transaction,
+) => {
+  const payments = await getPayablePayments(expense.id, transaction);
+  await expense.update(
+    calculateCostFromPayments(Number(expense.quantity), payments),
+    { transaction },
+  );
+};
+
+const getExpenseWithCalculatedCost = (expense) => {
+  const data = expense.toJSON();
+  const payments = Array.isArray(data.payablePayments)
+    ? data.payablePayments
+    : [];
+  const hasPayableDebt =
+    data.isPayable || Number(data.payableAmount) > 0 || payments.length > 0;
+
+  if (!hasPayableDebt) return data;
+
+  return {
+    ...data,
+    ...calculateCostFromPayments(Number(data.quantity), payments),
+  };
+};
 
 export const getExpenses = async () => {
   const expenses = await db.Expense.findAll({
@@ -139,7 +203,11 @@ export const getExpenses = async () => {
     ],
     order: [["createdAt", "DESC"]],
   });
-  return { EM: "Lấy danh sách chi phí thành công.", EC: 0, DT: expenses };
+  return {
+    EM: "Lấy danh sách chi phí thành công.",
+    EC: 0,
+    DT: expenses.map(getExpenseWithCalculatedCost),
+  };
 };
 
 export const createExpense = async (data) => {
@@ -167,7 +235,11 @@ export const createExpense = async (data) => {
   const errors = validateExpense(normalizedData);
   if (errors.length) return { EM: errors.join(" "), EC: 1, DT: null };
 
-  const expense = await db.Expense.create(normalizeExpense(normalizedData));
+  const hasPayableDebt =
+    normalizedData.isPayable || normalizedData.payableAmount > 0;
+  const expense = await db.Expense.create(
+    normalizeExpense(normalizedData, hasPayableDebt ? 0 : undefined),
+  );
   return { EM: "Tạo khoản chi thành công.", EC: 0, DT: expense };
 };
 
@@ -192,12 +264,27 @@ export const updateExpense = async (id, data) => {
         ? 0
         : parseNumber(data.payableDays),
   };
-  const errors = validateExpense(normalizedData);
-  if (errors.length) return { EM: errors.join(" "), EC: 1, DT: null };
-
   const expense = await db.Expense.findByPk(id);
   if (!expense) return { EM: "Không tìm thấy khoản chi.", EC: 2, DT: null };
-  await expense.update(normalizeExpense(normalizedData));
+
+  const payments = await getPayablePayments(expense.id);
+  const errors = validateExpense(normalizedData, payments.length > 0);
+  if (errors.length) return { EM: errors.join(" "), EC: 1, DT: null };
+
+  const hasPayableDebt =
+    normalizedData.isPayable ||
+    normalizedData.payableAmount > 0 ||
+    payments.length > 0;
+  const paidAmount = payments.reduce((total, payment) => {
+    const amount = Number(payment.amount);
+    return total + (Number.isFinite(amount) ? amount : 0);
+  }, 0);
+  await expense.update(
+    normalizeExpense(
+      normalizedData,
+      hasPayableDebt ? paidAmount : undefined,
+    ),
+  );
   return { EM: "Cập nhật khoản chi thành công.", EC: 0, DT: expense };
 };
 

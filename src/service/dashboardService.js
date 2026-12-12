@@ -3,6 +3,15 @@ import { Op } from "sequelize";
 import { ECOSYSTEMS, COST_CATEGORIES, LABELS } from "./CRM.js";
 import { getDebtSummary } from "./debtService.js";
 
+const BUSINESS_ECOSYSTEMS = [...ECOSYSTEMS, "CHUNG"];
+
+const MANAGEMENT_COST_CATEGORIES = [
+  "Kế toán",
+  "Văn phòng",
+  "Tài nguyên",
+  "Khác",
+];
+
 const isValidDate = (value) => {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
     return false;
@@ -10,13 +19,6 @@ const isValidDate = (value) => {
   return (
     !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
   );
-};
-
-const validateDateRange = (from, to) => {
-  if (!isValidDate(from) || !isValidDate(to) || from > to) {
-    return { EM: "Khoảng ngày không hợp lệ.", EC: 1, DT: null };
-  }
-  return null;
 };
 
 const amount = (value) => {
@@ -38,7 +40,7 @@ const emptyEcosystemTotals = () => ({
   grossProfit: 0,
   grossMargin: 0,
   operatingCost: 0,
-  managementCost: 0,
+  unclassifiedCost: 0,
   totalReceivableDebt: 0,
   totalPayableDebt: 0,
 });
@@ -72,58 +74,61 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
   }
 
   // 3. Lấy doanh thu và chi phí
-  const [revenueRows, expenseRows, payableDebtRows, debtSummary] = await Promise.all([
-    db.PurchaseHistory.findAll({
-      where: {
-        date: {
-          [Op.not]: null,
-          ...dateFilter,
-        },
-      },
-      attributes: ["price", "promotions", "receivableDebt"],
-      include: [
-        {
-          model: db.Customer,
-          as: "customer",
-          attributes: ["ecosystem"],
-          required: true,
-          where: {
-            ecosystem: { [Op.in]: ECOSYSTEMS },
+  const [revenueRows, expenseRows, payableDebtRows, debtSummary] =
+    await Promise.all([
+      db.PurchaseHistory.findAll({
+        where: {
+          date: {
+            [Op.not]: null,
+            ...dateFilter,
           },
         },
-      ],
-      raw: true,
-      nest: true,
-    }),
+        attributes: ["price", "promotions", "receivableDebt"],
+        include: [
+          {
+            model: db.Customer,
+            as: "customer",
+            attributes: ["ecosystem"],
+            required: true,
+            where: {
+              ecosystem: { [Op.in]: ECOSYSTEMS },
+            },
+          },
+        ],
+        raw: true,
+        nest: true,
+      }),
 
-    db.Expense.findAll({
-      where: {
-        paymentDate: {
-          [Op.not]: null,
-          ...dateFilter,
+      db.Expense.findAll({
+        where: {
+          paymentDate: {
+            [Op.not]: null,
+            ...dateFilter,
+          },
         },
-      },
-      attributes: ["ecosystem", "category", "totalCost"],
-      raw: true,
-    }),
-    db.Expense.findAll({
-      where: {
-        purchaseDate: {
-          [Op.not]: null,
-          ...dateFilter,
+        attributes: ["ecosystem", "category", "totalCost"],
+        raw: true,
+      }),
+
+      db.Expense.findAll({
+        where: {
+          purchaseDate: {
+            [Op.not]: null,
+            ...dateFilter,
+          },
         },
-      },
-      attributes: ["ecosystem", "payableAmount"],
-      raw: true,
-    }),
-    getDebtSummary({ from, to }),
-  ]);
+        attributes: ["ecosystem", "payableAmount"],
+        raw: true,
+      }),
+
+      getDebtSummary({ from, to }),
+    ]);
 
   if (debtSummary.EC !== 0) return debtSummary;
 
   // 4. Khởi tạo dữ liệu theo hệ sinh thái
   const byEcosystem = Object.fromEntries(
-    ECOSYSTEMS.map((ecosystem) => [
+    BUSINESS_ECOSYSTEMS.map((ecosystem) => [
       ecosystem,
       {
         ...emptyEcosystemTotals(),
@@ -170,24 +175,20 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
     }
   }
 
-  // 7. Tính các chỉ số từng hệ sinh thái
+  // 7. Tính các chỉ số từng hệ sinh thái (không tính managementCost riêng từng ecosystem)
   for (const [ecosystem, metrics] of Object.entries(byEcosystem)) {
     metrics.grossCost =
       ecosystem === "CMIC_STUDIO"
         ? metrics.categories["Sản phẩm"]
-        : metrics.categories["Nhân sự"] + metrics.categories["Sản phẩm"];
+        : ecosystem === "CMIC_MEDIA"
+          ? metrics.categories["Nhân sự"] + metrics.categories["Sản phẩm"]
+          : 0;
 
     metrics.operatingCost =
       metrics.categories["Nhân sự"] +
       metrics.categories.Marketing +
       metrics.categories["Vận chuyển"] +
       metrics.categories["Hoàn tiền"];
-
-    metrics.managementCost =
-      metrics.categories["Kế toán"] +
-      metrics.categories["Văn phòng"] +
-      metrics.categories["Tài nguyên"] +
-      metrics.categories["Khác"];
 
     metrics.unclassifiedCost = metrics.categories["Đầu tư"];
 
@@ -199,16 +200,6 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
   }
 
   // 8. Tổng hợp toàn bộ hệ sinh thái
-  const overall = {
-    revenue: 0,
-    totalDiscount: 0,
-    totalCost: 0,
-    profitBeforeTax: 0,
-    totalReceivableDebt: 0,
-    totalPayableDebt: 0,
-    ...debtSummary.DT,
-  };
-
   const categories = Object.fromEntries(
     COST_CATEGORIES.map((category) => [
       category,
@@ -216,11 +207,23 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
         total: 0,
         CMIC_STUDIO: 0,
         CMIC_MEDIA: 0,
+        CHUNG: 0,
       },
     ]),
   );
 
-  for (const ecosystem of ECOSYSTEMS) {
+  const overall = {
+    ...(debtSummary.DT || {}),
+    revenue: 0,
+    totalDiscount: 0,
+    totalCost: 0,
+    managementCost: 0,
+    profitBeforeTax: 0,
+    totalReceivableDebt: 0,
+    totalPayableDebt: 0,
+  };
+
+  for (const ecosystem of BUSINESS_ECOSYSTEMS) {
     const metrics = byEcosystem[ecosystem];
 
     overall.revenue += metrics.revenue;
@@ -231,10 +234,15 @@ export const getBusinessDashboard = async ({ from, to } = {}) => {
 
     for (const category of COST_CATEGORIES) {
       categories[category][ecosystem] = metrics.categories[category];
-
       categories[category].total += metrics.categories[category];
     }
   }
+
+  // Tính managementCost chung cho toàn bộ hệ sinh thái
+  overall.managementCost = MANAGEMENT_COST_CATEGORIES.reduce(
+    (sum, category) => sum + amount(categories[category]?.total),
+    0,
+  );
 
   overall.profitBeforeTax = overall.revenue - overall.totalCost;
 
